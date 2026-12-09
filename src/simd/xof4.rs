@@ -13,7 +13,7 @@ use crate::types::Poly;
 pub fn poly_uniform4(out: &mut [Poly; 4], seed: &[u8; SEEDBYTES], nonces: [u16; 4]) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::arch::is_x86_feature_detected!("avx2") {
+        if !super::FORCE_SCALAR && std::arch::is_x86_feature_detected!("avx2") {
             // SAFETY: AVX2 was detected at runtime.
             unsafe { avx2::poly_uniform4(out, seed, nonces) };
             return true;
@@ -21,8 +21,10 @@ pub fn poly_uniform4(out: &mut [Poly; 4], seed: &[u8; SEEDBYTES], nonces: [u16; 
     }
     #[cfg(target_arch = "aarch64")]
     {
-        neon::poly_uniform4(out, seed, nonces);
-        return true;
+        if !super::FORCE_SCALAR {
+            neon::poly_uniform4(out, seed, nonces);
+            return true;
+        }
     }
     #[allow(unreachable_code)]
     {
@@ -40,7 +42,7 @@ pub fn poly_uniform_eta4(
 ) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::arch::is_x86_feature_detected!("avx2") {
+        if !super::FORCE_SCALAR && std::arch::is_x86_feature_detected!("avx2") {
             // SAFETY: AVX2 was detected at runtime.
             unsafe { avx2::poly_uniform_eta4(out, seed, nonces) };
             return true;
@@ -48,8 +50,10 @@ pub fn poly_uniform_eta4(
     }
     #[cfg(target_arch = "aarch64")]
     {
-        neon::poly_uniform_eta4(out, seed, nonces);
-        return true;
+        if !super::FORCE_SCALAR {
+            neon::poly_uniform_eta4(out, seed, nonces);
+            return true;
+        }
     }
     #[allow(unreachable_code)]
     {

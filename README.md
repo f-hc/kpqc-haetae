@@ -79,14 +79,17 @@ Keys and signatures can be serialized with `as_bytes()` and parsed with
 ## Testing
 
 ```sh
-cargo test --release          # includes the full KAT replay
+cargo test --release          # includes the full KAT suite
+./kat.sh check                # KAT per backend variant + SHA256SUMS integrity
+./kat.sh list                 # variants this CPU can run
 cargo clippy --all-targets
 cargo bench                   # criterion benchmarks
 ```
 
-The KAT harness rebuilds the NIST AES-256-CTR-DRBG from each case's 48-byte
-seed and compares key and signature bytes exactly. See `tests/data/README.md`
-for provenance and checksums. `tests/robustness.rs` additionally mutates valid
+The KAT harness ports the reference `PQCgenKAT_sign` driver: it regenerates
+the `.req` request file, rebuilds the `.rsp` response file from it, and
+requires both to match the official files byte-for-byte. See
+`tests/data/README.md` for provenance and checksums. `tests/robustness.rs` additionally mutates valid
 signatures and feeds random encodings to the parser for every mode.
 
 ## License
