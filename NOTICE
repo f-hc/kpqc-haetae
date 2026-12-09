@@ -1,0 +1,16 @@
+kpqc-haetae
+Copyright (c) 2026 f-hc
+
+This product includes software and test vectors derived from HAETAE-1.2.1.
+
+HAETAE-1.2.1
+Copyright (c) 2023-2024 HAETAE team
+Licensed under the MIT license.
+
+The official known-answer test response files in tests/data/ are copied
+unchanged from the HAETAE-1.2.1 distribution (kat/SHA256SUMS checksums are
+preserved in tests/data/README.md).
+
+The SHAKE implementation used for four-way batching is provided by the
+libcrux-sha3 crate (Apache-2.0 OR MIT), and the scalar SHAKE/SHA-3 code by the
+RustCrypto sha3 crate (Apache-2.0 OR MIT).

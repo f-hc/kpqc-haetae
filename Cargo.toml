@@ -1,0 +1,48 @@
+[package]
+name = "kpqc-haetae"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MITNC-1.0 OR Apache-2.0-NC"
+description = "Pure-Rust HAETAE-1.2.1 (KpqC) signatures for modes 2, 3, and 5"
+keywords = ["post-quantum", "signature", "kpqc", "haetae", "cryptography"]
+categories = ["cryptography"]
+readme = "README.md"
+
+[features]
+# Force the scalar NTT and SHAKE backends, so the reference path can be KAT
+# tested on SIMD hardware (see kat.sh).
+force-scalar = []
+
+[dependencies]
+shake = "0.1.0"
+zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
+getrandom = "0.4.4"
+signature = { version = "3", default-features = false, features = ["digest", "rand_core"] }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+libcrux-sha3 = { version = "0.0.12", features = ["simd256"] }
+
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+libcrux-sha3 = { version = "0.0.12", features = ["simd128"] }
+
+[dev-dependencies]
+aes = "0.9.4"
+hex = "0.4.3"
+criterion = "0.8.2"
+
+[[bench]]
+name = "speed"
+harness = false
+
+[[bench]]
+name = "sign"
+harness = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.bench]
+lto = "thin"
+codegen-units = 1
