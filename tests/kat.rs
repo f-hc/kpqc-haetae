@@ -1,10 +1,13 @@
-//! Byte-exact KAT replay for all three parameter sets.
+//! Byte-exact KAT generation for all three parameter sets.
 //!
-//! The `.rsp` files are produced by the HAETAE-1.2.1 reference `PQCgenKAT_sign`
-//! driver with the NIST AES-256-CTR DRBG. This test reproduces the driver:
-//! initialize the DRBG with the per-case 48-byte seed, draw the keygen seed,
-//! the signature randomizer, the context length and the context, then compare
-//! public key, secret key, and signature bytes.
+//! This is a Rust port of the HAETAE-1.2.1 reference `PQCgenKAT_sign` driver,
+//! driven the same way as the upstream `kat.sh check`: regenerate the `.req`
+//! request file from the fixed entropy input, rebuild the `.rsp` response file
+//! from it, and require both to equal the committed reference files exactly.
+//!
+//! Regeneration follows the C driver: seed the NIST AES-256-CTR DRBG with the
+//! 48-byte entropy input, then for each request seed a fresh DRBG and draw the
+//! keygen seed, the signing randomizer, the context length, and the context.
 
 use aes::{
     Aes256,
@@ -76,23 +79,10 @@ impl Drbg {
 }
 
 struct Case {
+    count: u32,
     seed: [u8; 48],
+    mlen: usize,
     msg: Vec<u8>,
-    pk: Vec<u8>,
-    sk: Vec<u8>,
-    sig: Vec<u8>,
-}
-
-impl Default for Case {
-    fn default() -> Self {
-        Self {
-            seed: [0u8; 48],
-            msg: Vec::new(),
-            pk: Vec::new(),
-            sk: Vec::new(),
-            sig: Vec::new(),
-        }
-    }
 }
 
 fn hex(s: &str) -> Vec<u8> {
@@ -102,100 +92,80 @@ fn hex(s: &str) -> Vec<u8> {
         .collect()
 }
 
-fn parse(path: &PathBuf) -> Vec<Case> {
-    let text = fs::read_to_string(path).expect("read KAT file");
-    let mut cases = Vec::new();
-    let mut cur = Case::default();
-    let mut have = false;
+fn hex_upper(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// Read the cases of a `.req` file, as `PQCgenKAT_sign.c` does.
+fn parse_req(text: &str) -> Vec<Case> {
+    let mut cases: Vec<Case> = Vec::new();
+    let mut cur = [0u8; 48];
     for line in text.lines() {
-        if let Some(v) = line.strip_prefix("seed = ") {
-            cur.seed.copy_from_slice(&hex(v));
-            have = true;
+        if let Some(v) = line.strip_prefix("count = ") {
+            cases.push(Case {
+                count: v.parse().expect("count"),
+                seed: [0u8; 48],
+                mlen: 0,
+                msg: Vec::new(),
+            });
+        } else if let Some(v) = line.strip_prefix("seed = ") {
+            cur.copy_from_slice(&hex(v));
+            cases.last_mut().expect("seed before count").seed = cur;
+        } else if let Some(v) = line.strip_prefix("mlen = ") {
+            cases.last_mut().expect("mlen before count").mlen = v.parse().expect("mlen");
         } else if let Some(v) = line.strip_prefix("msg = ") {
-            cur.msg = hex(v);
-        } else if let Some(v) = line.strip_prefix("pk = ") {
-            cur.pk = hex(v);
-        } else if let Some(v) = line.strip_prefix("sk = ") {
-            cur.sk = hex(v);
-        } else if let Some(v) = line.strip_prefix("sig = ") {
-            cur.sig = hex(v);
-        } else if line.starts_with("count = ") && have && !cur.msg.is_empty() {
-            cases.push(std::mem::take(&mut cur));
-            have = true;
-        } else if line.starts_with("count = ") {
-            have = true;
+            cases.last_mut().expect("msg before count").msg = hex(v);
         }
-    }
-    if have && !cur.msg.is_empty() {
-        cases.push(cur);
     }
     cases
 }
 
-fn run_mode2(cases: &[Case]) {
-    for c in cases {
-        let mut drbg = Drbg::new(&c.seed);
-        let mut keygen_seed = [0u8; 32];
-        drbg.fill(&mut keygen_seed);
-        let (sk, vk) = mode2::SigningKey::from_seed(&keygen_seed);
-        assert_eq!(vk.as_bytes(), &c.pk[..], "mode2 pk mismatch");
-        assert_eq!(sk.as_bytes(), &c.sk[..], "mode2 sk mismatch");
-
-        let mut rnd = [0u8; 32];
-        drbg.fill(&mut rnd);
-        let mut ctxlen = [0u8; 1];
-        drbg.fill(&mut ctxlen);
-        let mut ctx = vec![0u8; ctxlen[0] as usize];
-        drbg.fill(&mut ctx);
-
-        let sig = sk.sign_with_rnd(&c.msg, &ctx, &rnd).expect("mode2 sign");
-        assert_eq!(sig.as_bytes(), &c.sig[..], "mode2 sig mismatch");
-        vk.verify(&c.msg, &ctx, &sig).expect("mode2 verify");
+/// The `.req` file the C driver writes: 100 cases from the fixed entropy input.
+fn generate_req() -> String {
+    let mut entropy = [0u8; 48];
+    for (i, b) in entropy.iter_mut().enumerate() {
+        *b = i as u8;
     }
+    let mut drbg = Drbg::new(&entropy);
+    let mut out = String::new();
+    for i in 0..100usize {
+        out.push_str(&format!("count = {i}\n"));
+        let mut seed = [0u8; 48];
+        drbg.fill(&mut seed);
+        out.push_str(&format!("seed = {}\n", hex_upper(&seed)));
+
+        let mlen = 33 * (i + 1);
+        let mut msg = vec![0u8; mlen];
+        drbg.fill(&mut msg);
+        out.push_str(&format!("mlen = {mlen}\n"));
+        out.push_str(&format!("msg = {}\n", hex_upper(&msg)));
+        out.push_str("pk =\nsk =\nsiglen =\nsig =\n\n");
+    }
+    out
 }
 
-fn run_mode3(cases: &[Case]) {
-    for c in cases {
-        let mut drbg = Drbg::new(&c.seed);
-        let mut keygen_seed = [0u8; 32];
-        drbg.fill(&mut keygen_seed);
-        let (sk, vk) = mode3::SigningKey::from_seed(&keygen_seed);
-        assert_eq!(vk.as_bytes(), &c.pk[..], "mode3 pk mismatch");
-        assert_eq!(sk.as_bytes(), &c.sk[..], "mode3 sk mismatch");
-
-        let mut rnd = [0u8; 32];
-        drbg.fill(&mut rnd);
-        let mut ctxlen = [0u8; 1];
-        drbg.fill(&mut ctxlen);
-        let mut ctx = vec![0u8; ctxlen[0] as usize];
-        drbg.fill(&mut ctx);
-
-        let sig = sk.sign_with_rnd(&c.msg, &ctx, &rnd).expect("mode3 sign");
-        assert_eq!(sig.as_bytes(), &c.sig[..], "mode3 sig mismatch");
-        vk.verify(&c.msg, &ctx, &sig).expect("mode3 verify");
+fn assert_matches(path: &PathBuf, generated: &str, label: &str) {
+    let expected = fs::read_to_string(path).expect("read committed KAT file");
+    if generated == expected {
+        return;
     }
-}
 
-fn run_mode5(cases: &[Case]) {
-    for c in cases {
-        let mut drbg = Drbg::new(&c.seed);
-        let mut keygen_seed = [0u8; 32];
-        drbg.fill(&mut keygen_seed);
-        let (sk, vk) = mode5::SigningKey::from_seed(&keygen_seed);
-        assert_eq!(vk.as_bytes(), &c.pk[..], "mode5 pk mismatch");
-        assert_eq!(sk.as_bytes(), &c.sk[..], "mode5 sk mismatch");
-
-        let mut rnd = [0u8; 32];
-        drbg.fill(&mut rnd);
-        let mut ctxlen = [0u8; 1];
-        drbg.fill(&mut ctxlen);
-        let mut ctx = vec![0u8; ctxlen[0] as usize];
-        drbg.fill(&mut ctx);
-
-        let sig = sk.sign_with_rnd(&c.msg, &ctx, &rnd).expect("mode5 sign");
-        assert_eq!(sig.as_bytes(), &c.sig[..], "mode5 sig mismatch");
-        vk.verify(&c.msg, &ctx, &sig).expect("mode5 verify");
-    }
+    let actual: Vec<&str> = generated.lines().collect();
+    let exp: Vec<&str> = expected.lines().collect();
+    let at = actual
+        .iter()
+        .zip(&exp)
+        .position(|(a, b)| a != b)
+        .unwrap_or(actual.len().min(exp.len()));
+    let brief = |line: Option<&&str>| -> String {
+        line.map(|s| s.chars().take(80).collect()).unwrap_or_default()
+    };
+    panic!(
+        "{label} mismatch at line {}: committed {:?}, generated {:?}",
+        at + 1,
+        brief(exp.get(at)),
+        brief(actual.get(at)),
+    );
 }
 
 fn kat_path(name: &str) -> PathBuf {
@@ -204,23 +174,130 @@ fn kat_path(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn check_mode<const PK: usize, const SK: usize, const SIG: usize>(
+    alg: &str,
+    keypair: impl Fn(&[u8; 32]) -> ([u8; SK], [u8; PK]),
+    sign: impl Fn(&[u8; SK], &[u8], &[u8], &[u8; 32]) -> [u8; SIG],
+    verify: impl Fn(&[u8; PK], &[u8], &[u8], &[u8; SIG]) -> bool,
+) {
+    let req = generate_req();
+    assert_matches(
+        &kat_path(&format!("PQCsignKAT_{alg}.req")),
+        &req,
+        &format!("{alg}.req"),
+    );
+
+    let cases = parse_req(&req);
+    assert_eq!(cases.len(), 100, "{alg}: expected 100 KAT cases");
+
+    let mut rsp = format!("# {alg}\n\n");
+    for case in &cases {
+        assert_eq!(case.msg.len(), case.mlen, "{alg}: malformed request");
+
+        let mut drbg = Drbg::new(&case.seed);
+        let mut keygen_seed = [0u8; 32];
+        drbg.fill(&mut keygen_seed);
+        let (sk, pk) = keypair(&keygen_seed);
+
+        let mut rnd = [0u8; 32];
+        drbg.fill(&mut rnd);
+        let mut ctxlen = [0u8; 1];
+        drbg.fill(&mut ctxlen);
+        let mut ctx = vec![0u8; ctxlen[0] as usize];
+        drbg.fill(&mut ctx);
+
+        let sig = sign(&sk, &case.msg, &ctx, &rnd);
+        assert!(
+            verify(&pk, &case.msg, &ctx, &sig),
+            "{alg}: case {} does not verify",
+            case.count
+        );
+
+        rsp.push_str(&format!("count = {}\n", case.count));
+        rsp.push_str(&format!("seed = {}\n", hex_upper(&case.seed)));
+        rsp.push_str(&format!("mlen = {}\n", case.mlen));
+        rsp.push_str(&format!("msg = {}\n", hex_upper(&case.msg)));
+        rsp.push_str(&format!("pk = {}\n", hex_upper(&pk)));
+        rsp.push_str(&format!("sk = {}\n", hex_upper(&sk)));
+        rsp.push_str(&format!("siglen = {SIG}\n"));
+        rsp.push_str(&format!("sig = {}\n\n", hex_upper(&sig)));
+    }
+    assert_matches(
+        &kat_path(&format!("PQCsignKAT_{alg}.rsp")),
+        &rsp,
+        &format!("{alg}.rsp"),
+    );
+}
+
+/// The `scalar` variant is only meaningful if the SIMD dispatch is actually off.
+#[cfg(feature = "force-scalar")]
+#[test]
+fn force_scalar_disables_simd() {
+    assert!(!kpqc_haetae::simd_available());
+}
+
 #[test]
 fn kat_mode2() {
-    let cases = parse(&kat_path("PQCsignKAT_haetae_mode2.rsp"));
-    assert!(!cases.is_empty());
-    run_mode2(&cases);
+    check_mode::<992, 1408, 1474>(
+        "haetae_mode2",
+        |seed| {
+            let (sk, vk) = mode2::SigningKey::from_seed(seed);
+            (*sk.as_bytes(), *vk.as_bytes())
+        },
+        |sk, msg, ctx, rnd| {
+            *mode2::SigningKey::from_bytes(*sk)
+                .sign_with_rnd(msg, ctx, rnd)
+                .expect("mode2 sign")
+                .as_bytes()
+        },
+        |pk, msg, ctx, sig| {
+            mode2::VerifyingKey::from_bytes(*pk)
+                .verify(msg, ctx, &mode2::Signature::from_bytes(*sig))
+                .is_ok()
+        },
+    );
 }
 
 #[test]
 fn kat_mode3() {
-    let cases = parse(&kat_path("PQCsignKAT_haetae_mode3.rsp"));
-    assert!(!cases.is_empty());
-    run_mode3(&cases);
+    check_mode::<1472, 2112, 2349>(
+        "haetae_mode3",
+        |seed| {
+            let (sk, vk) = mode3::SigningKey::from_seed(seed);
+            (*sk.as_bytes(), *vk.as_bytes())
+        },
+        |sk, msg, ctx, rnd| {
+            *mode3::SigningKey::from_bytes(*sk)
+                .sign_with_rnd(msg, ctx, rnd)
+                .expect("mode3 sign")
+                .as_bytes()
+        },
+        |pk, msg, ctx, sig| {
+            mode3::VerifyingKey::from_bytes(*pk)
+                .verify(msg, ctx, &mode3::Signature::from_bytes(*sig))
+                .is_ok()
+        },
+    );
 }
 
 #[test]
 fn kat_mode5() {
-    let cases = parse(&kat_path("PQCsignKAT_haetae_mode5.rsp"));
-    assert!(!cases.is_empty());
-    run_mode5(&cases);
+    check_mode::<2080, 2752, 2948>(
+        "haetae_mode5",
+        |seed| {
+            let (sk, vk) = mode5::SigningKey::from_seed(seed);
+            (*sk.as_bytes(), *vk.as_bytes())
+        },
+        |sk, msg, ctx, rnd| {
+            *mode5::SigningKey::from_bytes(*sk)
+                .sign_with_rnd(msg, ctx, rnd)
+                .expect("mode5 sign")
+                .as_bytes()
+        },
+        |pk, msg, ctx, sig| {
+            mode5::VerifyingKey::from_bytes(*pk)
+                .verify(msg, ctx, &mode5::Signature::from_bytes(*sig))
+                .is_ok()
+        },
+    );
 }
