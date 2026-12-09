@@ -5,8 +5,10 @@
 //! The algorithms themselves are the shared, mode-generic implementation in
 //! `crate::sign`.
 
-use crate::params::{MODE2, MODE3, MODE5, Params, SEEDBYTES};
-use crate::sign::{keypair_internal, sign_internal, verify_internal};
+use crate::params::{CRHBYTES, MODE2, MODE3, MODE5, Params, SEEDBYTES};
+use crate::sign::{
+    keypair_internal, sign_internal, sign_mu_internal, verify_internal, verify_mu_internal,
+};
 
 /// Errors returned by the typed API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +124,46 @@ pub(crate) fn sign_with_rnd<const K: usize, const L: usize, const M: usize>(
     sign_internal::<K, L, M>(p, sig, message, pre, rnd, sk)
 }
 
+/// Sign with a precomputed `mu = SHAKE256(vk || pre || m)`.
+pub(crate) fn sign_mu<const K: usize, const L: usize, const M: usize>(
+    p: &Params,
+    sig: &mut [u8],
+    mu: &[u8; CRHBYTES],
+    rnd: &[u8; SEEDBYTES],
+    sk: &[u8],
+) -> Result<(), Error> {
+    sign_mu_internal::<K, L, M>(p, sig, mu, rnd, sk)
+}
+
+/// Verify with a precomputed `mu = SHAKE256(vk || pre || m)`.
+pub(crate) fn verify_mu<const K: usize, const L: usize, const M: usize>(
+    p: &Params,
+    sig: &[u8],
+    mu: &[u8; CRHBYTES],
+    vk: &[u8],
+) -> bool {
+    verify_mu_internal::<K, L, M>(p, sig, mu, vk)
+}
+
+/// Start `mu = SHAKE256(vk || ctxlen || ctx)` for the `signature::Digest*`
+/// traits, which absorb the message into this hash themselves.
+pub(crate) fn mu_init(vk: &[u8], ctx: &[u8]) -> Result<shake::Shake256, Error> {
+    use shake::digest::Update;
+    let pre = prefix(ctx)?;
+    let mut h = shake::Shake256::default();
+    h.update(vk);
+    h.update(&pre);
+    Ok(h)
+}
+
+/// Squeeze the 64-byte `mu` out of a [`mu_init`] hash.
+pub(crate) fn mu_finish(h: shake::Shake256) -> [u8; CRHBYTES] {
+    use shake::digest::{ExtendableOutput, XofReader};
+    let mut mu = [0u8; CRHBYTES];
+    h.finalize_xof().read(&mut mu);
+    mu
+}
+
 /// Verify a signature.
 pub(crate) fn verify<const K: usize, const L: usize, const M: usize>(
     p: &Params,
@@ -146,7 +188,8 @@ pub(crate) fn random_seed() -> Result<[u8; SEEDBYTES], Error> {
 macro_rules! define_mode {
     ($marker:ty, $k:expr, $l:expr, $m:expr, $pk:expr, $sk:expr, $sig:expr) => {
         use $crate::api::{
-            Error, Mode, keypair_from_seed, prefix, random_seed, sign_with_rnd, verify,
+            Error, Mode, keypair_from_seed, mu_finish, mu_init, prefix, random_seed, sign_mu,
+            sign_with_rnd, verify, verify_mu,
         };
         use $crate::params::SEEDBYTES;
 
@@ -320,6 +363,142 @@ macro_rules! define_mode {
                 &self.0
             }
         }
+
+        // The `signature` trait impls below use the empty context string, and the
+        // inherent methods keep precedence for the context-taking API. Generic
+        // code (`S: Signer<Signature>`) resolves to these impls; direct calls can
+        // use `<SigningKey as ::signature::Signer<_>>::sign(...)` or
+        // `<VerifyingKey as ::signature::Verifier<_>>::verify(...)`.
+
+        impl ::signature::Signer<Signature> for SigningKey {
+            fn try_sign(&self, msg: &[u8]) -> Result<Signature, ::signature::Error> {
+                self.sign(msg, b"").map_err(|_| ::signature::Error::new())
+            }
+        }
+
+        impl ::signature::Verifier<Signature> for VerifyingKey {
+            fn verify(
+                &self,
+                msg: &[u8],
+                signature: &Signature,
+            ) -> Result<(), ::signature::Error> {
+                self.verify(msg, b"", signature)
+                    .map_err(|_| ::signature::Error::new())
+            }
+        }
+
+        impl ::signature::MultipartSigner<Signature> for SigningKey {
+            fn try_multipart_sign(
+                &self,
+                msg: &[&[u8]],
+            ) -> Result<Signature, ::signature::Error> {
+                ::signature::Signer::try_sign(self, &msg.concat())
+            }
+        }
+
+        impl ::signature::MultipartVerifier<Signature> for VerifyingKey {
+            fn multipart_verify(
+                &self,
+                msg: &[&[u8]],
+                signature: &Signature,
+            ) -> Result<(), ::signature::Error> {
+                ::signature::Verifier::verify(self, &msg.concat(), signature)
+            }
+        }
+
+        // `mu = SHAKE256(vk || 0 || m)`: the digest absorbs the message, `mu_init`
+        // absorbs the empty context prefix, and the rest of signing/verification is
+        // the same code the context-taking API uses.
+        impl ::signature::DigestSigner<$crate::shake::Shake256, Signature> for SigningKey {
+            fn try_sign_digest<F: Fn(&mut $crate::shake::Shake256) -> Result<(), ::signature::Error>>(
+                &self,
+                f: F,
+            ) -> Result<Signature, ::signature::Error> {
+                let mut h = mu_init(&self.0[..$pk], b"")
+                    .map_err(|_| ::signature::Error::new())?;
+                f(&mut h)?;
+                let mu = mu_finish(h);
+
+                let rnd = $crate::ct::Secret::new(
+                    random_seed().map_err(|_| ::signature::Error::new())?,
+                );
+                let mut sig = [0u8; $sig];
+                sign_mu::<$k, $l, $m>(
+                    <$marker as Mode>::params(),
+                    &mut sig,
+                    &mu,
+                    &rnd,
+                    &self.0,
+                )
+                .map_err(|_| ::signature::Error::new())?;
+                Ok(Signature(sig))
+            }
+        }
+
+        impl ::signature::DigestVerifier<$crate::shake::Shake256, Signature> for VerifyingKey {
+            fn verify_digest<F: Fn(&mut $crate::shake::Shake256) -> Result<(), ::signature::Error>>(
+                &self,
+                f: F,
+                signature: &Signature,
+            ) -> Result<(), ::signature::Error> {
+                let mut h = mu_init(&self.0, b"").map_err(|_| ::signature::Error::new())?;
+                f(&mut h)?;
+                let mu = mu_finish(h);
+
+                if verify_mu::<$k, $l, $m>(
+                    <$marker as Mode>::params(),
+                    &signature.0,
+                    &mu,
+                    &self.0,
+                ) {
+                    Ok(())
+                } else {
+                    Err(::signature::Error::new())
+                }
+            }
+        }
+
+        impl ::signature::RandomizedSigner<Signature> for SigningKey {
+            fn try_sign_with_rng<R: ::signature::rand_core::TryCryptoRng + ?Sized>(
+                &self,
+                rng: &mut R,
+                msg: &[u8],
+            ) -> Result<Signature, ::signature::Error> {
+                let mut rnd = $crate::ct::Secret::new([0u8; SEEDBYTES]);
+                ::signature::rand_core::TryRng::try_fill_bytes(rng, &mut *rnd)
+                    .map_err(|_| ::signature::Error::new())?;
+                self.sign_with_rnd(msg, b"", &rnd)
+                    .map_err(|_| ::signature::Error::new())
+            }
+        }
+
+        impl ::signature::Keypair for SigningKey {
+            type VerifyingKey = VerifyingKey;
+
+            fn verifying_key(&self) -> VerifyingKey {
+                self.verifying_key()
+            }
+        }
+
+        impl ::signature::SignatureEncoding for Signature {
+            type Repr = [u8; $sig];
+        }
+
+        impl TryFrom<&[u8]> for Signature {
+            type Error = ::signature::Error;
+
+            fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
+                <[u8; $sig]>::try_from(bytes)
+                    .map(Self)
+                    .map_err(|_| ::signature::Error::new())
+            }
+        }
+
+        impl From<Signature> for [u8; $sig] {
+            fn from(signature: Signature) -> Self {
+                signature.0
+            }
+        }
     };
 }
 
@@ -340,6 +519,101 @@ mod tests {
         // context check rejects the call, so a single wipe proves the error
         // path cleared it.
         assert_eq!(wipe_count(), 1, "randomizer not wiped on the error path");
+    }
+
+    #[test]
+    fn signature_trait_round_trip() {
+        use ::signature::{Keypair, SignatureEncoding, Signer, Verifier};
+
+        let (key, vk) = crate::mode2::SigningKey::from_seed(&[8u8; 32]);
+        assert_eq!(Keypair::verifying_key(&key).as_bytes(), vk.as_bytes());
+
+        let sig = key.try_sign(b"trait message").expect("sign");
+        Verifier::verify(&vk, b"trait message", &sig).expect("verify");
+        assert!(Verifier::verify(&vk, b"other message", &sig).is_err());
+
+        let bytes = sig.to_bytes();
+        assert_eq!(bytes.as_slice(), sig.as_bytes());
+        assert_eq!(
+            crate::mode2::Signature::try_from(bytes.as_slice()).unwrap(),
+            sig
+        );
+        assert!(crate::mode2::Signature::try_from(&bytes[..bytes.len() - 1]).is_err());
+    }
+
+    /// Fixed-byte RNG, so the randomized path can be checked against
+    /// `sign_with_rnd` exactly.
+    struct FixedRng(u8);
+
+    impl ::signature::rand_core::TryRng for FixedRng {
+        type Error = core::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Ok(0)
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Ok(0)
+        }
+
+        fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+            dst.fill(self.0);
+            Ok(())
+        }
+    }
+
+    impl ::signature::rand_core::TryCryptoRng for FixedRng {}
+
+    #[test]
+    fn signature_trait_multipart_digest_and_rng() {
+        use crate::shake::Shake256;
+        use crate::shake::digest::Update;
+        use ::signature::{
+            DigestSigner, DigestVerifier, MultipartSigner, MultipartVerifier, RandomizedSigner,
+            Verifier,
+        };
+
+        let (key, vk) = crate::mode2::SigningKey::from_seed(&[12u8; 32]);
+        let parts: [&[u8]; 2] = [b"multi", b"part"];
+
+        // Multipart: the concatenation is signed.
+        let sig = key.multipart_sign(&parts);
+        Verifier::verify(&vk, b"multipart", &sig).expect("multipart sign verifies");
+        MultipartVerifier::multipart_verify(&vk, &parts, &sig).expect("multipart verify");
+
+        // Digest: absorbing the message into mu must match the one-shot API.
+        let sig = key.sign_digest(|d: &mut Shake256| {
+            Update::update(d, b"digest ");
+            Update::update(d, b"message");
+        });
+        Verifier::verify(&vk, b"digest message", &sig).expect("digest sign verifies");
+        vk.verify_digest(
+            |d: &mut Shake256| {
+                Update::update(d, b"digest message");
+                Ok(())
+            },
+            &sig,
+        )
+        .expect("digest verify");
+        assert!(
+            vk.verify_digest(
+                |d: &mut Shake256| {
+                    Update::update(d, b"other message");
+                    Ok(())
+                },
+                &sig
+            )
+            .is_err()
+        );
+
+        // RandomizedSigner: the RNG output is the 32-byte randomizer.
+        let mut rng = FixedRng(0x5A);
+        let sig = key.sign_with_rng(&mut rng, b"rng message");
+        let expected = key
+            .sign_with_rnd(b"rng message", b"", &[0x5A; 32])
+            .expect("sign_with_rnd");
+        assert_eq!(sig, expected);
+        Verifier::verify(&vk, b"rng message", &sig).expect("rng sign verifies");
     }
 
     #[test]

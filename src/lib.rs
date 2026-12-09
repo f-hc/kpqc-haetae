@@ -40,6 +40,10 @@
     clippy::suboptimal_flops
 )]
 
+/// SHAKE, re-exported because it is the digest type of the
+/// [`signature::DigestSigner`] and [`signature::DigestVerifier`] impls.
+pub use shake;
+
 pub mod api;
 pub mod mode2;
 pub mod mode3;

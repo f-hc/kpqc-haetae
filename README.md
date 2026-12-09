@@ -45,6 +45,15 @@ let sig = sk.sign_with_rnd(b"message", b"context", &rnd)?;
 Keys and signatures can be serialized with `as_bytes()` and parsed with
 `from_bytes()`. Contexts are limited to 255 bytes.
 
+### RustCrypto `signature` traits
+
+Every mode implements `Signer`, `Verifier`, `MultipartSigner`,
+`MultipartVerifier`, `DigestSigner<shake::Shake256>`, `DigestVerifier<shake::Shake256>`,
+`RandomizedSigner`, `Keypair`, and `SignatureEncoding`. The trait impls use the
+empty context string; the inherent methods keep the context-taking API. The
+digest traits absorb the message into `mu` themselves, as `ml-dsa` does, so a
+message can be streamed instead of buffered.
+
 ## Modes
 
 | Mode | NIST level | Public key | Secret key | Signature |

@@ -228,17 +228,32 @@ pub fn sign_internal<const K: usize, const L: usize, const M: usize>(
     rnd: &[u8; SEEDBYTES],
     sk: &[u8],
 ) -> Result<(), Error> {
+    let mut mu = [0u8; CRHBYTES];
+    let mut state = Xof256::absorb_thrice(&sk[..p.pk_bytes], pre, m);
+    state.squeeze(&mut mu);
+
+    sign_mu_internal::<K, L, M>(p, sig, &mu, rnd, sk)
+}
+
+/// Like [`sign_internal`] with `mu = SHAKE256(vk || pre || m)` already computed.
+///
+/// This is the entry point for `signature::DigestSigner`, where the caller
+/// absorbs the message into the `mu` hash instead of passing it as a slice.
+///
+pub fn sign_mu_internal<const K: usize, const L: usize, const M: usize>(
+    p: &Params,
+    sig: &mut [u8],
+    mu: &[u8; CRHBYTES],
+    rnd: &[u8; SEEDBYTES],
+    sk: &[u8],
+) -> Result<(), Error> {
     let (a1, s1, s2, key) = unpack_sk::<K, L, M>(p, sk);
     let key = Zeroizing::new(key);
     let mut s1 = Secret::new(s1);
     let mut s2 = Secret::new(s2);
 
-    let mut mu = [0u8; CRHBYTES];
-    let mut state = Xof256::absorb_thrice(&sk[..p.pk_bytes], pre, m);
-    state.squeeze(&mut mu);
-
     let mut seedbuf = Zeroizing::new([0u8; CRHBYTES]);
-    let mut state = Xof256::absorb_thrice(&key[..], rnd, &mu);
+    let mut state = Xof256::absorb_thrice(&key[..], rnd, mu);
     state.squeeze(&mut seedbuf[..]);
 
     polyvecm_ntt(&mut s1);
@@ -294,7 +309,7 @@ pub fn sign_internal<const K: usize, const L: usize, const M: usize>(
         pack_poly_lsb(&mut buf[K * POLY_HIGHBITS_PACKEDBYTES..], &lsb);
 
         let mut c = Poly::ZERO;
-        poly_challenge(&mut c, &buf, &mu, p);
+        poly_challenge(&mut c, &buf, mu, p);
 
         // cs = c * s = c * (s1 || s2)
         let mut cs1 = Secret::new(Polyvec::<L>::zero());
@@ -345,6 +360,26 @@ pub fn verify_internal<const K: usize, const L: usize, const M: usize>(
     sig: &[u8],
     m: &[u8],
     pre: &[u8],
+    vk: &[u8],
+) -> bool {
+    if sig.len() != p.sig_bytes || vk.len() != p.pk_bytes {
+        return false;
+    }
+
+    let mut mu = [0u8; CRHBYTES];
+    let mut state = Xof256::absorb_thrice(vk, pre, m);
+    state.squeeze(&mut mu);
+
+    verify_mu_internal::<K, L, M>(p, sig, &mu, vk)
+}
+
+/// Like [`verify_internal`] with `mu = SHAKE256(vk || pre || m)` already
+/// computed, for `signature::DigestVerifier`.
+///
+pub fn verify_mu_internal<const K: usize, const L: usize, const M: usize>(
+    p: &Params,
+    sig: &[u8],
+    mu: &[u8; CRHBYTES],
     vk: &[u8],
 ) -> bool {
     if sig.len() != p.sig_bytes || vk.len() != p.pk_bytes {
@@ -407,12 +442,8 @@ pub fn verify_internal<const K: usize, const L: usize, const M: usize>(
     pack_vec_highbits(p, &mut buf, &w);
     pack_poly_lsb(&mut buf[K * POLY_HIGHBITS_PACKEDBYTES..], &wprime);
 
-    let mut mu = [0u8; CRHBYTES];
-    let mut state = Xof256::absorb_thrice(vk, pre, m);
-    state.squeeze(&mut mu);
-
     let mut cprime = Poly::ZERO;
-    poly_challenge(&mut cprime, &buf, &mu, p);
+    poly_challenge(&mut cprime, &buf, mu, p);
 
     let mut diff = 0i32;
     for i in 0..N {
