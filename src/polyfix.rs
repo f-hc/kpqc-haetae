@@ -36,11 +36,7 @@ pub fn polyfix_round(a: &mut Poly, b: &Polyfix) {
 }
 
 /// C: `polyfixveck_add`.
-pub fn polyfixveck_add<const K: usize>(
-    w: &mut Polyfixvec<K>,
-    u: &Polyfixvec<K>,
-    v: &Polyvec<K>,
-) {
+pub fn polyfixveck_add<const K: usize>(w: &mut Polyfixvec<K>, u: &Polyfixvec<K>, v: &Polyvec<K>) {
     for i in 0..K {
         polyfix_add(&mut w.vec[i], &u.vec[i], &v.vec[i]);
     }
@@ -74,11 +70,7 @@ pub fn polyfixveck_round<const K: usize>(a: &mut Polyvec<K>, b: &Polyfixvec<K>) 
 }
 
 /// C: `polyfixvecl_add`.
-pub fn polyfixvecl_add<const L: usize>(
-    w: &mut Polyfixvec<L>,
-    u: &Polyfixvec<L>,
-    v: &Polyvec<L>,
-) {
+pub fn polyfixvecl_add<const L: usize>(w: &mut Polyfixvec<L>, u: &Polyfixvec<L>, v: &Polyvec<L>) {
     for i in 0..L {
         polyfix_add(&mut w.vec[i], &u.vec[i], &v.vec[i]);
     }

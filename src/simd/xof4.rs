@@ -35,11 +35,7 @@ pub fn poly_uniform4(out: &mut [Poly; 4], seed: &[u8; SEEDBYTES], nonces: [u16; 
 
 /// Sample four `ETA` polynomials with `SHAKE256(seed || nonce)` in parallel.
 /// Returns `false` if no SIMD XOF backend is available.
-pub fn poly_uniform_eta4(
-    out: &mut [Poly; 4],
-    seed: &[u8; CRHBYTES],
-    nonces: [u16; 4],
-) -> bool {
+pub fn poly_uniform_eta4(out: &mut [Poly; 4], seed: &[u8; CRHBYTES], nonces: [u16; 4]) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         if !super::FORCE_SCALAR && std::arch::is_x86_feature_detected!("avx2") {

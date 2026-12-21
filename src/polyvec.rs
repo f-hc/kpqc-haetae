@@ -253,11 +253,7 @@ pub fn polyveck_poly_fromcrt<const K: usize>(w: &mut Polyvec<K>, u: &Polyvec<K>,
 }
 
 /// C: `polyveck_highbits_hint`.
-pub fn polyveck_highbits_hint<const K: usize>(
-    w: &mut Polyvec<K>,
-    v: &Polyvec<K>,
-    p: &Params,
-) {
+pub fn polyveck_highbits_hint<const K: usize>(w: &mut Polyvec<K>, v: &Polyvec<K>, p: &Params) {
     for i in 0..K {
         for j in 0..N {
             decompose_hint(

@@ -146,8 +146,7 @@ fn reject_candidate<const L: usize, const K: usize>(
     polyfixfixveck_sub(&mut z2tmp, &tc, y2);
 
     let b0sq_ln2 = p.b0sq.wrapping_mul(LN as u64).wrapping_mul(LN as u64);
-    let reject2 =
-        polyfixveclk_sqnorm2(&z1tmp, &z2tmp).wrapping_sub(b0sq_ln2.wrapping_sub(1)) >> 63;
+    let reject2 = polyfixveclk_sqnorm2(&z1tmp, &z2tmp).wrapping_sub(b0sq_ln2.wrapping_sub(1)) >> 63;
     let reject2 = reject2 & (((b & 0x2) >> 1) as u64);
 
     reject1 | reject2 != 0
@@ -184,7 +183,6 @@ fn make_hint<const K: usize, const L: usize>(
     polyvecl_highbits(&mut hb_z1, &z1rnd);
     (h, lb_z1, hb_z1)
 }
-
 
 // Test-only counter of rejected candidates on the current thread.
 #[cfg(test)]

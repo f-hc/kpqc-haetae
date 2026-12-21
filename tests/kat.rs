@@ -158,7 +158,8 @@ fn assert_matches(path: &PathBuf, generated: &str, label: &str) {
         .position(|(a, b)| a != b)
         .unwrap_or(actual.len().min(exp.len()));
     let brief = |line: Option<&&str>| -> String {
-        line.map(|s| s.chars().take(80).collect()).unwrap_or_default()
+        line.map(|s| s.chars().take(80).collect())
+            .unwrap_or_default()
     };
     panic!(
         "{label} mismatch at line {}: committed {:?}, generated {:?}",

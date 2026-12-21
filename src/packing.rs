@@ -137,12 +137,7 @@ pub fn unpack_poly2_eta(r: &mut Poly, a: &[u8]) {
 }
 
 /// C: `pack_vk`.
-pub fn pack_vk<const K: usize>(
-    p: &Params,
-    vk: &mut [u8],
-    b: &Polyvec<K>,
-    seed: &[u8; SEEDBYTES],
-) {
+pub fn pack_vk<const K: usize>(p: &Params, vk: &mut [u8], b: &Polyvec<K>, seed: &[u8; SEEDBYTES]) {
     vk[..SEEDBYTES].copy_from_slice(seed);
     for i in 0..K {
         let off = SEEDBYTES + i * p.polyq_packedbytes;
@@ -364,7 +359,9 @@ pub fn unpack_sig<const K: usize, const L: usize>(
         return Err(());
     }
     for i in 0..K {
-        h.vec[i].coeffs.copy_from_slice(&h_coeffs[i * N..(i + 1) * N]);
+        h.vec[i]
+            .coeffs
+            .copy_from_slice(&h_coeffs[i * N..(i + 1) * N]);
     }
     off += size_enc_h;
 

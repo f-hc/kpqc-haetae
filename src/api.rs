@@ -377,21 +377,14 @@ macro_rules! define_mode {
         }
 
         impl ::signature::Verifier<Signature> for VerifyingKey {
-            fn verify(
-                &self,
-                msg: &[u8],
-                signature: &Signature,
-            ) -> Result<(), ::signature::Error> {
+            fn verify(&self, msg: &[u8], signature: &Signature) -> Result<(), ::signature::Error> {
                 self.verify(msg, b"", signature)
                     .map_err(|_| ::signature::Error::new())
             }
         }
 
         impl ::signature::MultipartSigner<Signature> for SigningKey {
-            fn try_multipart_sign(
-                &self,
-                msg: &[&[u8]],
-            ) -> Result<Signature, ::signature::Error> {
+            fn try_multipart_sign(&self, msg: &[&[u8]]) -> Result<Signature, ::signature::Error> {
                 ::signature::Signer::try_sign(self, &msg.concat())
             }
         }
@@ -410,33 +403,29 @@ macro_rules! define_mode {
         // absorbs the empty context prefix, and the rest of signing/verification is
         // the same code the context-taking API uses.
         impl ::signature::DigestSigner<$crate::shake::Shake256, Signature> for SigningKey {
-            fn try_sign_digest<F: Fn(&mut $crate::shake::Shake256) -> Result<(), ::signature::Error>>(
+            fn try_sign_digest<
+                F: Fn(&mut $crate::shake::Shake256) -> Result<(), ::signature::Error>,
+            >(
                 &self,
                 f: F,
             ) -> Result<Signature, ::signature::Error> {
-                let mut h = mu_init(&self.0[..$pk], b"")
-                    .map_err(|_| ::signature::Error::new())?;
+                let mut h = mu_init(&self.0[..$pk], b"").map_err(|_| ::signature::Error::new())?;
                 f(&mut h)?;
                 let mu = mu_finish(h);
 
-                let rnd = $crate::ct::Secret::new(
-                    random_seed().map_err(|_| ::signature::Error::new())?,
-                );
+                let rnd =
+                    $crate::ct::Secret::new(random_seed().map_err(|_| ::signature::Error::new())?);
                 let mut sig = [0u8; $sig];
-                sign_mu::<$k, $l, $m>(
-                    <$marker as Mode>::params(),
-                    &mut sig,
-                    &mu,
-                    &rnd,
-                    &self.0,
-                )
-                .map_err(|_| ::signature::Error::new())?;
+                sign_mu::<$k, $l, $m>(<$marker as Mode>::params(), &mut sig, &mu, &rnd, &self.0)
+                    .map_err(|_| ::signature::Error::new())?;
                 Ok(Signature(sig))
             }
         }
 
         impl ::signature::DigestVerifier<$crate::shake::Shake256, Signature> for VerifyingKey {
-            fn verify_digest<F: Fn(&mut $crate::shake::Shake256) -> Result<(), ::signature::Error>>(
+            fn verify_digest<
+                F: Fn(&mut $crate::shake::Shake256) -> Result<(), ::signature::Error>,
+            >(
                 &self,
                 f: F,
                 signature: &Signature,
@@ -445,12 +434,8 @@ macro_rules! define_mode {
                 f(&mut h)?;
                 let mu = mu_finish(h);
 
-                if verify_mu::<$k, $l, $m>(
-                    <$marker as Mode>::params(),
-                    &signature.0,
-                    &mu,
-                    &self.0,
-                ) {
+                if verify_mu::<$k, $l, $m>(<$marker as Mode>::params(), &signature.0, &mu, &self.0)
+                {
                     Ok(())
                 } else {
                     Err(::signature::Error::new())
