@@ -7,11 +7,11 @@ emits `src/tables.rs`. Run it from the crate root:
     python3 tools/extract_tables.py ../HAETAE-1.2.1
 """
 
-import re
-import sys
 from pathlib import Path
+from re import DOTALL, findall, search
+from sys import argv
 
-ROOT = Path(sys.argv[1] if len(sys.argv) > 1 else "../HAETAE-1.2.1").resolve()
+ROOT = Path(argv[1] if len(argv) > 1 else "../HAETAE-1.2.1").resolve()
 SRC = ROOT / "reference_implementation" / "src"
 INC = ROOT / "reference_implementation" / "include"
 
@@ -27,8 +27,8 @@ out.append("")
 
 # ---------------------------------------------------------------- NTT zetas
 text = (SRC / "ntt.c").read_text()
-m = re.search(r"static const int32_t zetas\[HAETAE_N\] = \{(.*?)\};", text, re.S)
-vals = [int(x) for x in re.findall(r"-?\d+", m.group(1))]
+m = search(r"static const int32_t zetas\[HAETAE_N\] = \{(.*?)\};", text, DOTALL)
+vals = [int(x) for x in findall(r"-?\d+", m.group(1))]
 assert len(vals) == 256, len(vals)
 out.append("/// NTT twiddle factors; index 0 is unused.")
 out.append("pub(crate) static ZETAS: [i32; 256] = [")
@@ -38,8 +38,8 @@ out.append("")
 
 # ---------------------------------------------------------------- FFT roots
 text = (SRC / "fft.c").read_text()
-m = re.search(r"static const complex_fp32_16 roots\[\] = \{(.*?)\};", text, re.S)
-pairs = re.findall(r"\.real = ([+-]?\d+),\s*\.imag = ([+-]?\d+)", m.group(1))
+m = search(r"static const complex_fp32_16 roots\[\] = \{(.*?)\};", text, DOTALL)
+pairs = findall(r"\.real = ([+-]?\d+),\s*\.imag = ([+-]?\d+)", m.group(1))
 assert len(pairs) == 256, len(pairs)
 out.append("/// FFT roots of unity, real parts (Q16).")
 out.append("pub(crate) static FFT_ROOTS_RE: [i32; 256] = [")
@@ -52,8 +52,8 @@ out.extend(f"    {int(i)}," for _, i in pairs)
 out.append("];")
 out.append("")
 
-m = re.search(r"static const uint16_t brv8\[\] = \{(.*?)\};", text, re.S)
-vals = [int(x) for x in re.findall(r"\d+", m.group(1))]
+m = search(r"static const uint16_t brv8\[\] = \{(.*?)\};", text, DOTALL)
+vals = [int(x) for x in findall(r"\d+", m.group(1))]
 assert len(vals) == 256, len(vals)
 out.append("/// Bit reversal of 8-bit indices.")
 out.append("pub(crate) static BRV8: [u16; 256] = [")
@@ -63,8 +63,8 @@ out.append("")
 
 # ---------------------------------------------------------------- CDT83
 text = (SRC / "sampler.c").read_text()
-m = re.search(r"static const uint32_t CDT83_HI\[CDTHILEN\] = \{(.*?)\};", text, re.S)
-vals = [int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]+)", m.group(1))]
+m = search(r"static const uint32_t CDT83_HI\[CDTHILEN\] = \{(.*?)\};", text, DOTALL)
+vals = [int(x, 16) for x in findall(r"0x([0-9a-fA-F]+)", m.group(1))]
 assert len(vals) == 76, len(vals)
 out.append("/// Upper 19 bits of the 83-bit CDT for D_{Z,16}.")
 out.append("pub(crate) static CDT83_HI: [u32; 76] = [")
@@ -72,8 +72,8 @@ out.extend(f"    0x{v:05x}," for v in vals)
 out.append("];")
 out.append("")
 
-m = re.search(r"static const uint64_t CDT83_LO\[CDTLEN\] = \{(.*?)\};", text, re.S)
-vals = [int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]+)", m.group(1))]
+m = search(r"static const uint64_t CDT83_LO\[CDTLEN\] = \{(.*?)\};", text, DOTALL)
+vals = [int(x, 16) for x in findall(r"0x([0-9a-fA-F]+)", m.group(1))]
 assert len(vals) == 166, len(vals)
 out.append("/// Lower 64 bits of the 83-bit CDT for D_{Z,16}.")
 out.append("pub(crate) static CDT83_LO: [u64; 166] = [")
@@ -98,7 +98,7 @@ for mode in (2, 3, 5):
     p = parts[mode]
 
     def define(name):
-        m = re.search(rf"#define {name} (\d+)", p)
+        m = search(rf"#define {name} (\d+)", p)
         return int(m.group(1))
 
     mh = define("M_H")
@@ -107,11 +107,11 @@ for mode in (2, 3, 5):
     offhb = define("OFFSET_HB_Z1")
 
     def dsyms(name):
-        m = re.search(
-            rf"static RansDecSymbol {name}\[[A-Z0-9_]+\] = \{{(.*?)\}};", p, re.S
+        m = search(
+            rf"static RansDecSymbol {name}\[[A-Z0-9_]+\] = \{{(.*?)\}};", p, DOTALL
         )
         assert m is not None, (mode, name)
-        pairs = re.findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*\}", m.group(1))
+        pairs = findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*\}", m.group(1))
         return [(int(a), int(b)) for a, b in pairs]
 
     h = dsyms("dsyms_h")
@@ -126,14 +126,10 @@ for mode in (2, 3, 5):
     out.append(f"pub(crate) const MODE{mode}_OFFSET_H: i32 = {offh};")
     out.append(f"pub(crate) const MODE{mode}_M_HB_Z1: usize = {mhb};")
     out.append(f"pub(crate) const MODE{mode}_OFFSET_HB_Z1: i32 = {offhb};")
-    out.append(
-        f"pub(crate) static MODE{mode}_DSYMS_H: [(u16, u16); {mh}] = ["
-    )
+    out.append(f"pub(crate) static MODE{mode}_DSYMS_H: [(u16, u16); {mh}] = [")
     out.extend(f"    ({a}, {b})," for a, b in h)
     out.append("];")
-    out.append(
-        f"pub(crate) static MODE{mode}_DSYMS_HB_Z1: [(u16, u16); {mhb}] = ["
-    )
+    out.append(f"pub(crate) static MODE{mode}_DSYMS_HB_Z1: [(u16, u16); {mhb}] = [")
     out.extend(f"    ({a}, {b})," for a, b in hb)
     out.append("];")
     out.append("")
